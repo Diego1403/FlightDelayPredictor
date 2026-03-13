@@ -24,4 +24,10 @@ build/
 # Project-specific
 datasets/
 good_runs/
+runs/
 catboost_info/
+mlruns/
+*.parquet/
+FlightDataParquete/
+FlightData_WithTialParquete/
+*.out

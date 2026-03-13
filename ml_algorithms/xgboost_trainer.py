@@ -1,0 +1,100 @@
+import os
+import optuna
+import joblib
+from xgboost import XGBClassifier
+from sklearn.preprocessing import LabelEncoder
+from sklearn.metrics import average_precision_score
+from ml_algorithms._pandas_helpers import prepare_pandas_data, evaluate_and_save
+
+
+def _label_encode(pdf, valid_cats):
+    encoders = {}
+    for c in valid_cats:
+        le = LabelEncoder()
+        pdf[c] = le.fit_transform(pdf[c])
+        encoders[c] = le
+    return pdf, encoders
+
+
+def train_xgboost(df, categorical_cols, numerical_cols, label_col, logger, run_dir=None, n_trials=20):
+    logger.info("=== Starting XGBoost Training (Precision Focused: F-Beta Tuning) ===")
+
+    splits, label_encoders = prepare_pandas_data(
+        df, categorical_cols, numerical_cols, label_col, logger, encode_fn=_label_encode
+    )
+    X = splits["X"]
+    X_train, X_val = splits["X_train"], splits["X_val"]
+    y_train, y_val = splits["y_train"], splits["y_val"]
+    X_train_full, y_train_full = splits["X_train_full"], splits["y_train_full"]
+    X_test, y_test = splits["X_test"], splits["y_test"]
+
+    pos_count = sum(y_train)
+    neg_count = len(y_train) - pos_count
+    pos_weight = neg_count / pos_count
+    logger.info(f"Computed scale_pos_weight: {pos_weight:.4f}")
+    logger.info(f"Training rows: {len(X_train)}")
+
+    if run_dir:
+        os.makedirs(run_dir, exist_ok=True)
+        trial_csv_path = os.path.join(run_dir, "optuna_xgboost_trials.csv")
+
+    def objective(trial):
+        params = {
+            "n_estimators": trial.suggest_int("n_estimators", 300, 1500),
+            "max_depth": trial.suggest_int("max_depth", 3, 10),
+            "learning_rate": trial.suggest_float("learning_rate", 0.01, 0.3, log=True),
+            "subsample": trial.suggest_float("subsample", 0.6, 1.0),
+            "colsample_bytree": trial.suggest_float("colsample_bytree", 0.6, 1.0),
+            "gamma": trial.suggest_float("gamma", 0, 5),
+            "min_child_weight": trial.suggest_int("min_child_weight", 1, 10),
+            "reg_alpha": trial.suggest_float("reg_alpha", 1e-8, 10, log=True),
+            "reg_lambda": trial.suggest_float("reg_lambda", 1e-8, 10, log=True),
+            "scale_pos_weight": pos_weight,
+            "random_state": 42,
+            "tree_method": "hist",
+            "eval_metric": "logloss",
+            "early_stopping_rounds": 50
+        }
+
+        model = XGBClassifier(**params)
+        model.fit(
+            X_train, y_train,
+            eval_set=[(X_val, y_val)],
+            verbose=False
+        )
+
+        y_val_prob = model.predict_proba(X_val)[:, 1]
+        return average_precision_score(y_val, y_val_prob)
+
+    study = optuna.create_study(direction="maximize")
+    study.optimize(objective, n_trials=n_trials, show_progress_bar=False)
+
+    best_params = study.best_params
+    best_params["scale_pos_weight"] = pos_weight
+    best_params["early_stopping_rounds"] = 50
+    logger.info(f"Best Params found: {best_params}")
+
+    if run_dir:
+        study.trials_dataframe().to_csv(trial_csv_path, index=False)
+
+    final_xgb = XGBClassifier(
+        **best_params,
+        random_state=42,
+        tree_method="hist",
+        eval_metric="logloss"
+    )
+    final_xgb.fit(
+        X_train_full, y_train_full,
+        eval_set=[(X_test, y_test)],
+        verbose=False
+    )
+
+    if run_dir and label_encoders:
+        joblib.dump(label_encoders, os.path.join(run_dir, "label_encoders.pkl"))
+
+    importances = final_xgb.feature_importances_
+    test_ret_df, best_thr = evaluate_and_save(
+        final_xgb, X, X_test, y_test, importances, run_dir, label_col, logger
+    )
+
+    return final_xgb, test_ret_df, best_thr

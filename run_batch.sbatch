@@ -1,5 +1,5 @@
 #!/bin/bash
-#SBATCH --job-name=Trial_SparkFlightDelay
+#SBATCH --job-name=FlightDelayML
 #SBATCH --partition=normal
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
@@ -8,13 +8,9 @@
 #SBATCH --time=30:00:00
 #SBATCH --output=%j_spark_log.out
 
-
-
 module purge
 spack load miniconda3
 eval "$(conda shell.bash hook)"
 conda activate PysparkTFG
 
-
-srun --export=ALL python main.py
-
+srun --export=ALL python main.py --algorithm all --trials 20

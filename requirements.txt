@@ -1,0 +1,13 @@
+pyspark>=3.4
+catboost
+xgboost
+optuna
+scikit-learn
+pandas
+numpy
+matplotlib
+seaborn
+mlflow
+scipy
+joblib
+pytest
