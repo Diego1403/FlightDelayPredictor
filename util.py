@@ -4,6 +4,8 @@ from datetime import datetime
 import joblib
 from pyspark.ml import PipelineModel
 
+module_logger = logging.getLogger(__name__)
+
 
 def setup_run_folder(model_name="RandomForest"):
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -15,6 +17,7 @@ def setup_run_folder(model_name="RandomForest"):
     logger = logging.getLogger(model_name)
     logger.setLevel(logging.INFO)
     logger.handlers.clear()
+    logger.propagate = False
 
     formatter = logging.Formatter("%(asctime)s [%(levelname)s] %(message)s")
 
@@ -28,7 +31,7 @@ def setup_run_folder(model_name="RandomForest"):
 
     logger.info(f"=== Starting training for {model_name} ===")
 
-    print(f"Run directory created at: {run_dir}")
+    logger.info(f"Run directory created at: {run_dir}")
     return run_dir, logger
 
 
@@ -37,19 +40,19 @@ def save_model(run_dir, model):
 
     try:
         model.write().overwrite().save(model_dir)
-        print(f"Saved Spark ML model to: {model_dir}")
+        module_logger.info(f"Saved Spark ML model to: {model_dir}")
         return
     except AttributeError:
         pass
     except Exception as e:
-        print(f"Spark save() failed: {e}. Falling back to joblib.")
+        module_logger.info(f"Spark save() failed: {e}. Falling back to joblib.")
 
     try:
         os.makedirs(model_dir, exist_ok=True)
         joblib.dump(model, os.path.join(model_dir, "model.pkl"))
-        print(f"Saved XGBoost/sklearn model to: {os.path.join(model_dir, 'model.pkl')}")
+        module_logger.info(f"Saved XGBoost/sklearn model to: {os.path.join(model_dir, 'model.pkl')}")
     except Exception as e:
-        print(f"Failed to save model: {e}")
+        module_logger.info(f"Failed to save model: {e}")
 
 
 def load_spark_model(run_dir):
@@ -57,8 +60,8 @@ def load_spark_model(run_dir):
 
     try:
         model = PipelineModel.load(model_path)
-        print(f"Model loaded successfully from: {model_path}")
+        module_logger.info(f"Model loaded successfully from: {model_path}")
         return model
     except Exception as e:
-        print(f"Failed to load Spark model: {e}")
+        module_logger.info(f"Failed to load Spark model: {e}")
         return None

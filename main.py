@@ -1,10 +1,13 @@
 """Flight Delay Prediction - ML Training Pipeline"""
 import argparse
+import logging
 from data.loader import create_spark, load_df
 from data.enrichment import enrich_with_aircraft_data
 from data.filtering import filter_top_airports, filter_top_tail_numbers
 from data.features import add_prior_block_features, get_model_dataframe, get_feature_columns
 from runners.runners import run_catboost, run_xgboost, run_gradient_boost, run_random_forest
+
+logger = logging.getLogger(__name__)
 
 ALGORITHMS = {
     "catboost": run_catboost,
@@ -28,6 +31,7 @@ def parse_args():
 
 
 def main():
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
     args = parse_args()
     spark = create_spark()
     spark.sparkContext.setLogLevel("ERROR")
@@ -41,7 +45,7 @@ def main():
     df = get_model_dataframe(df)
     df.cache()
 
-    print(f"Final dataset rows: {df.count()}")
+    logger.info(f"Final dataset rows: {df.count()}")
     df.printSchema()
 
     # Feature definitions
@@ -51,9 +55,7 @@ def main():
     # Run selected algorithm(s)
     algos = ALGORITHMS if args.algorithm == "all" else {args.algorithm: ALGORITHMS[args.algorithm]}
     for name, runner in algos.items():
-        print(f"\n{'='*50}")
-        print(f"Running {name}...")
-        print(f"{'='*50}")
+        logger.info(f"===== Running {name} =====")
         runner(cat_cols, num_cols, label_col, df, n_trials=args.trials)
 
     spark.stop()

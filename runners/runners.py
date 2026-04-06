@@ -1,9 +1,12 @@
+import logging
 from ml_algorithms.xgboost_trainer import train_xgboost
 from ml_algorithms.catboost_trainer import train_catboost
 from ml_algorithms.gbt_trainer import train_gradient_boost
 from ml_algorithms.rf_trainer import train_random_forest
 from ml_algorithms.evaluation.evaluate import test_model, test_model_pandas
 from util import setup_run_folder, save_model
+
+module_logger = logging.getLogger(__name__)
 
 
 def _eval_pandas(test_df, categorical_cols, numerical_cols, label_col, model, run_dir, threshold):
@@ -24,17 +27,17 @@ def _eval_spark(test_df, categorical_cols, numerical_cols, label_col, model, run
 def _run_algorithm(model_name, train_fn, eval_fn, categorical_cols, numerical_cols, label_col, df, n_trials):
     run_dir, logger = setup_run_folder(model_name)
 
-    print(f"Training {model_name} model...")
+    logger.info(f"Training {model_name} model...")
     model, test_df, best_thr = train_fn(
         df, categorical_cols, numerical_cols, label_col, logger, run_dir=run_dir, n_trials=n_trials
     )
 
-    print("Evaluating model...")
+    logger.info("Evaluating model...")
     eval_fn(test_df, categorical_cols, numerical_cols, label_col, model, run_dir, best_thr)
 
     save_model(run_dir, model)
     del model
-    print(f"Stored in: {run_dir}")
+    logger.info(f"Stored in: {run_dir}")
 
 
 def run_xgboost(categorical_cols, numerical_cols, label_col, df, n_trials=20):

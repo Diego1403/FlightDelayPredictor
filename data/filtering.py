@@ -1,4 +1,7 @@
+import logging
 from pyspark.sql import functions as F
+
+logger = logging.getLogger(__name__)
 
 
 def filter_top_airports(df, n=64):
@@ -24,9 +27,7 @@ def filter_top_airports(df, n=64):
     original_count = df.count()
     new_count = df_filtered.count()
     reduction = (1 - (new_count / original_count)) * 100
-    print(f"Original Rows: {original_count:,}")
-    print(f"Filtered Rows: {new_count:,}")
-    print(f"Data Reduced by: {reduction:.2f}%")
+    logger.info(f"Airport filter: {original_count:,} rows -> {new_count:,} rows ({reduction:.2f}% removed)")
 
     return df_filtered
 

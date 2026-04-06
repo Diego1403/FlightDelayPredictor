@@ -1,4 +1,7 @@
+import logging
 from pyspark.sql import SparkSession
+
+logger = logging.getLogger(__name__)
 
 
 def create_spark():
@@ -19,6 +22,5 @@ def create_spark():
 
 def load_df(spark, path):
     df = spark.read.option("header", "true").option("inferSchema", "true").csv(path)
-    print("CSV loaded successfully")
-    print("Total rows:", df.count())
+    logger.info(f"CSV loaded successfully. Total rows: {df.count()}")
     return df
