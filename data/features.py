@@ -1,5 +1,9 @@
+import logging
+
 from pyspark.sql import Window, functions as F
 from pyspark.sql.functions import col, lit
+
+logger = logging.getLogger(__name__)
 
 _BASE_CAT_COLS = [
     'Month', 'Quarter', 'DepTimeBlk', 'ArrTimeBlk', 'City', 'DayofMonth',
@@ -54,7 +58,14 @@ def get_model_dataframe(df, label_col="DepDel15"):
     cat_cols = _BASE_CAT_COLS + ['Tail_Number']
     required_cols = list(set(cat_cols + _NUM_COLS + _AIRCRAFT_RAW_COLS + ['Year', label_col]))
 
-    df_model = df.select(*required_cols).na.drop()
+    df_selected = df.select(*required_cols)
+    before = df_selected.count()
+    df_model = df_selected.na.drop()
+    after = df_model.count()
+    logger.info(
+        f"Dropped {before - after} of {before} rows ({(before - after) / max(before, 1):.2%}) "
+        f"due to nulls (mostly failed FAA tail-number joins)"
+    )
 
     df_model = df_model.withColumn(
         "Aircraft_Age",
