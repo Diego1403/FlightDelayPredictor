@@ -2,25 +2,34 @@ import os
 import optuna
 import joblib
 from xgboost import XGBClassifier
-from sklearn.preprocessing import LabelEncoder
 from sklearn.metrics import average_precision_score
 from ml_algorithms._pandas_helpers import prepare_pandas_data, evaluate_and_save
 
 
-def _label_encode(pdf, valid_cats):
-    encoders = {}
-    for c in valid_cats:
-        le = LabelEncoder()
-        pdf[c] = le.fit_transform(pdf[c])
-        encoders[c] = le
-    return pdf, encoders
+def _encode_frames(train_pdf, val_pdf, test_pdf, valid_cats):
+    """Integer-encode categoricals with maps fitted on train only.
+
+    Categories unseen at train time encode to -1, so validation/test rows
+    can never inform the encoding.
+    """
+    maps = {
+        c: {v: i for i, v in enumerate(sorted(train_pdf[c].unique()))}
+        for c in valid_cats
+    }
+    encoded = []
+    for pdf in (train_pdf, val_pdf, test_pdf):
+        pdf = pdf.copy()
+        for c in valid_cats:
+            pdf[c] = pdf[c].map(maps[c]).fillna(-1).astype(int)
+        encoded.append(pdf)
+    return tuple(encoded), maps
 
 
 def train_xgboost(df, categorical_cols, numerical_cols, label_col, logger, run_dir=None, n_trials=20):
     logger.info("=== Starting XGBoost Training (Precision Focused: F-Beta Tuning) ===")
 
     splits, label_encoders = prepare_pandas_data(
-        df, categorical_cols, numerical_cols, label_col, logger, encode_fn=_label_encode
+        df, categorical_cols, numerical_cols, label_col, logger, encode_fn=_encode_frames
     )
     X = splits["X"]
     X_train, X_val = splits["X_train"], splits["X_val"]
