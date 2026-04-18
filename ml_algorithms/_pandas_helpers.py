@@ -1,17 +1,23 @@
 import os
 import pandas as pd
-from sklearn.model_selection import train_test_split
 from sklearn.metrics import (
     f1_score, precision_score, recall_score, accuracy_score, average_precision_score
 )
 from ml_algorithms.threshold import find_best_threshold_pandas
 
 
-def prepare_pandas_data(df, categorical_cols, numerical_cols, label_col, logger, encode_fn=None):
-    """Convert Spark DF to pandas, validate columns, optionally encode, and split."""
-    pdf = df.toPandas()
-    available_cols = pdf.columns.tolist()
+def prepare_pandas_data(train_df, val_df, test_df, categorical_cols, numerical_cols,
+                        label_col, logger, encode_fn=None):
+    """Convert pre-split Spark DFs to pandas, validate columns, optionally encode.
 
+    The split happens upstream (temporal split in main.py); nothing here may
+    look at val/test when fitting encoders.
+    """
+    train_pdf = train_df.toPandas()
+    val_pdf = val_df.toPandas()
+    test_pdf = test_df.toPandas()
+
+    available_cols = train_pdf.columns.tolist()
     valid_cats = [c for c in categorical_cols if c in available_cols]
     valid_nums = [c for c in numerical_cols if c in available_cols]
 
@@ -19,28 +25,21 @@ def prepare_pandas_data(df, categorical_cols, numerical_cols, label_col, logger,
     if missing_cols:
         logger.warning(f"The following columns are missing and will be excluded: {missing_cols}")
 
-    for c in valid_cats:
-        pdf[c] = pdf[c].astype(str)
+    for pdf in (train_pdf, val_pdf, test_pdf):
+        for c in valid_cats:
+            pdf[c] = pdf[c].astype(str)
 
     encoders = None
     if encode_fn:
-        pdf, encoders = encode_fn(pdf, valid_cats)
+        (train_pdf, val_pdf, test_pdf), encoders = encode_fn(train_pdf, val_pdf, test_pdf, valid_cats)
 
-    X = pdf[valid_cats + valid_nums]
-    y = pdf[label_col]
-
-    X_train_full, X_test, y_train_full, y_test = train_test_split(
-        X, y, test_size=0.2, random_state=42, stratify=y
-    )
-    X_train, X_val, y_train, y_val = train_test_split(
-        X_train_full, y_train_full, test_size=0.25, random_state=42, stratify=y_train_full
-    )
-
+    feature_cols = valid_cats + valid_nums
     splits = {
-        "X": X, "X_train": X_train, "X_val": X_val, "X_test": X_test,
-        "y_train": y_train, "y_val": y_val,
-        "X_train_full": X_train_full, "y_train_full": y_train_full, "y_test": y_test,
+        "X_train": train_pdf[feature_cols], "y_train": train_pdf[label_col],
+        "X_val": val_pdf[feature_cols], "y_val": val_pdf[label_col],
+        "X_test": test_pdf[feature_cols], "y_test": test_pdf[label_col],
         "valid_cats": valid_cats,
+        "feature_cols": feature_cols,
     }
     return splits, encoders
 
