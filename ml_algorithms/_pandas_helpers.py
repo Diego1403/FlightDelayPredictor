@@ -1,8 +1,7 @@
 import os
+
 import pandas as pd
-from sklearn.metrics import (
-    f1_score, precision_score, recall_score, accuracy_score, average_precision_score
-)
+
 from ml_algorithms.threshold import find_best_threshold_pandas
 
 
@@ -44,38 +43,35 @@ def prepare_pandas_data(train_df, val_df, test_df, categorical_cols, numerical_c
     return splits, encoders
 
 
-def evaluate_and_save(model, X, X_test, y_test, importances, run_dir, label_col, logger, beta=0.3):
-    """Threshold-tune, compute metrics, save artifacts, and return test DataFrame."""
-    y_test_probs = model.predict_proba(X_test)[:, 1]
-    best_thr, best_fbeta = find_best_threshold_pandas(y_test.values, y_test_probs, beta=beta)
-    logger.info(f"Optimization Complete. Best Thr: {best_thr} | F{beta}: {best_fbeta:.4f}")
+def evaluate_and_save(model, splits, importances, run_dir, label_col, logger, beta=0.3):
+    """Tune the threshold on VALIDATION, freeze it, then score the test set once.
 
+    Full test metrics/plots are produced later by evaluation/evaluate.py, which
+    owns metrics.csv; here we only persist the tuning result and importances.
+    """
+    y_val_probs = model.predict_proba(splits["X_val"])[:, 1]
+    best_thr, best_fbeta = find_best_threshold_pandas(
+        splits["y_val"].to_numpy(), y_val_probs, beta=beta
+    )
+    logger.info(f"Threshold tuned on validation. Best Thr: {best_thr} | F{beta}: {best_fbeta:.4f}")
+
+    y_test_probs = model.predict_proba(splits["X_test"])[:, 1]
     y_pred_final = (y_test_probs >= best_thr).astype(int)
 
-    metrics = {
-        "accuracy": accuracy_score(y_test, y_pred_final),
-        "f1": f1_score(y_test, y_pred_final, zero_division=0),
-        "precision_class_1": precision_score(y_test, y_pred_final, zero_division=0),
-        "recall_class_1": recall_score(y_test, y_pred_final, zero_division=0),
-        "auc_pr": average_precision_score(y_test, y_test_probs),
-        "best_threshold": best_thr,
-        "best_fbeta_score": best_fbeta
-    }
-
-    logger.info(f"Final Metrics: Precision (1)={metrics['precision_class_1']:.4f}, Recall (1)={metrics['recall_class_1']:.4f}")
-
     if run_dir:
-        feat_names = X.columns.tolist()
-        feat_imp_df = pd.DataFrame(list(zip(feat_names, importances)), columns=["Feature", "Importance"])
+        feat_imp_df = pd.DataFrame(
+            list(zip(splits["feature_cols"], importances)), columns=["Feature", "Importance"]
+        )
         feat_imp_df.sort_values(by="Importance", ascending=False).to_csv(
             os.path.join(run_dir, "feature_importances.csv"), index=False
         )
-        pd.DataFrame([metrics]).to_csv(os.path.join(run_dir, "metrics.csv"), index=False)
+        pd.DataFrame([{
+            "best_threshold": best_thr, "best_fbeta_score": best_fbeta, "beta": beta
+        }]).to_csv(os.path.join(run_dir, "threshold_tuning.csv"), index=False)
         logger.info("Artifacts saved.")
 
-    test_ret_df = X_test.copy()
-    test_ret_df[label_col] = y_test
-    test_ret_df['probability'] = y_test_probs
-    test_ret_df['prediction'] = y_pred_final
-
+    test_ret_df = splits["X_test"].copy()
+    test_ret_df[label_col] = splits["y_test"].to_numpy()
+    test_ret_df["probability"] = y_test_probs
+    test_ret_df["prediction"] = y_pred_final
     return test_ret_df, best_thr
