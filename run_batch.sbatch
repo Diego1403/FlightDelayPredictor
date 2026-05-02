@@ -13,4 +13,4 @@ spack load miniconda3
 eval "$(conda shell.bash hook)"
 conda activate PysparkTFG
 
-srun --export=ALL python main.py --algorithm all --trials 20
+srun --export=ALL python main.py --algorithm all --trials 20 --spark-cores 16 --spark-memory 40g
