@@ -36,32 +36,22 @@ def setup_run_folder(model_name="RandomForest"):
 
 
 def save_model(run_dir, model):
+    """Save Spark ML models via .write(), anything else via joblib. Raises on failure."""
     model_dir = os.path.join(run_dir, "model")
 
-    try:
+    if hasattr(model, "write"):
         model.write().overwrite().save(model_dir)
         module_logger.info(f"Saved Spark ML model to: {model_dir}")
-        return
-    except AttributeError:
-        pass
-    except Exception as e:
-        module_logger.info(f"Spark save() failed: {e}. Falling back to joblib.")
-
-    try:
+    else:
         os.makedirs(model_dir, exist_ok=True)
-        joblib.dump(model, os.path.join(model_dir, "model.pkl"))
-        module_logger.info(f"Saved XGBoost/sklearn model to: {os.path.join(model_dir, 'model.pkl')}")
-    except Exception as e:
-        module_logger.info(f"Failed to save model: {e}")
+        model_path = os.path.join(model_dir, "model.pkl")
+        joblib.dump(model, model_path)
+        module_logger.info(f"Saved model with joblib to: {model_path}")
 
 
 def load_spark_model(run_dir):
+    """Load a Spark PipelineModel from a run directory. Raises on failure."""
     model_path = os.path.join(run_dir, "model")
-
-    try:
-        model = PipelineModel.load(model_path)
-        module_logger.info(f"Model loaded successfully from: {model_path}")
-        return model
-    except Exception as e:
-        module_logger.info(f"Failed to load Spark model: {e}")
-        return None
+    model = PipelineModel.load(model_path)
+    module_logger.info(f"Model loaded successfully from: {model_path}")
+    return model
