@@ -11,11 +11,9 @@ module_logger = logging.getLogger(__name__)
 
 
 def _eval_pandas(test_df, categorical_cols, numerical_cols, label_col, model, run_dir, threshold):
-    test_model_pandas(
-        test_df=test_df, categorical_cols=categorical_cols,
-        numerical_cols=numerical_cols, label_col=label_col,
-        model=model, run_dir=run_dir, threshold=threshold
-    )
+    # Pandas trainers already scored the test set once with the frozen threshold;
+    # test_df carries the probability/prediction columns, so no model re-inference.
+    test_model_pandas(test_df=test_df, label_col=label_col, run_dir=run_dir)
 
 
 def _eval_spark(test_df, categorical_cols, numerical_cols, label_col, model, run_dir, threshold):

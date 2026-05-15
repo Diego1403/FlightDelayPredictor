@@ -20,9 +20,21 @@ def temporal_split(df, train_frac=0.6, val_frac=0.2):
         + F.col("Month").cast("int") * 100
         + F.col("DayofMonth").cast("int"),
     )
-    train_cut, val_cut = keyed.approxQuantile(
-        DATE_KEY_COL, [train_frac, train_frac + val_frac], 0.001
+    train_cut, val_cut, max_key = keyed.approxQuantile(
+        DATE_KEY_COL, [train_frac, train_frac + val_frac, 1.0], 0.001
     )
+
+    # On date-concentrated data the quantiles can collapse (train_cut == val_cut,
+    # or val_cut == max_key), producing an empty validation or test partition that
+    # would later crash a trainer (e.g. XGBoost's neg/pos weight divides by zero).
+    # Fail fast here with a clear message instead.
+    if not (train_cut < val_cut < max_key):
+        raise ValueError(
+            "temporal_split produced an empty partition: dates are too concentrated "
+            f"for fractions train={train_frac}, val={val_frac} "
+            f"(cutoffs train<= {train_cut:.0f}, val<= {val_cut:.0f}, max {max_key:.0f}). "
+            "Use a wider date range or different fractions."
+        )
 
     train = keyed.filter(F.col(DATE_KEY_COL) <= train_cut).drop(DATE_KEY_COL)
     val = keyed.filter(

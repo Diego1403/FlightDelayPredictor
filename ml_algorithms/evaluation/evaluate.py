@@ -138,24 +138,20 @@ def test_model(test_df, label_col, pipeline_model, run_dir, threshold=0.5):
     )
 
 
-def test_model_pandas(test_df, categorical_cols, numerical_cols, label_col, model, run_dir, threshold=0.5):
-    logger.info(f"--- Evaluating Pandas Model (Threshold: {threshold}) ---")
+def test_model_pandas(test_df, label_col, run_dir):
+    """Evaluate the pandas test frame using the probabilities and frozen-threshold
+    predictions already computed during training (``evaluate_and_save``).
 
-    X_test = test_df[categorical_cols + numerical_cols].copy()
-    y_test = test_df[label_col].values
-
-    if hasattr(model, "predict_proba"):
-        y_prob = model.predict_proba(X_test)[:, 1]
-        y_pred = (y_prob >= threshold).astype(int)
-    else:
-        logger.info("Model lacks predict_proba; using default predict() (Threshold ignored).")
-        y_pred = model.predict(X_test)
-        y_prob = y_pred
+    The trainer scored the test set exactly once with the validation-tuned
+    threshold; re-inferring here would waste a full pass and risk a column
+    mismatch if any configured feature was dropped as missing.
+    """
+    logger.info("--- Evaluating Pandas Model (frozen threshold from training) ---")
 
     _calculate_and_log_artifacts(
-        y_true=y_test,
-        y_pred=y_pred,
-        y_prob=y_prob,
+        y_true=test_df[label_col].values,
+        y_pred=test_df["prediction"].values,
+        y_prob=test_df["probability"].values,
         label_col=label_col,
         run_dir=run_dir
     )
