@@ -4,6 +4,8 @@ from datetime import datetime
 import joblib
 from pyspark.ml import PipelineModel
 
+module_logger = logging.getLogger(__name__)
+
 
 def setup_run_folder(model_name="RandomForest"):
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -15,6 +17,7 @@ def setup_run_folder(model_name="RandomForest"):
     logger = logging.getLogger(model_name)
     logger.setLevel(logging.INFO)
     logger.handlers.clear()
+    logger.propagate = False
 
     formatter = logging.Formatter("%(asctime)s [%(levelname)s] %(message)s")
 
@@ -28,37 +31,27 @@ def setup_run_folder(model_name="RandomForest"):
 
     logger.info(f"=== Starting training for {model_name} ===")
 
-    print(f"Run directory created at: {run_dir}")
+    logger.info(f"Run directory created at: {run_dir}")
     return run_dir, logger
 
 
 def save_model(run_dir, model):
+    """Save Spark ML models via .write(), anything else via joblib. Raises on failure."""
     model_dir = os.path.join(run_dir, "model")
 
-    try:
+    if hasattr(model, "write"):
         model.write().overwrite().save(model_dir)
-        print(f"Saved Spark ML model to: {model_dir}")
-        return
-    except AttributeError:
-        pass
-    except Exception as e:
-        print(f"Spark save() failed: {e}. Falling back to joblib.")
-
-    try:
+        module_logger.info(f"Saved Spark ML model to: {model_dir}")
+    else:
         os.makedirs(model_dir, exist_ok=True)
-        joblib.dump(model, os.path.join(model_dir, "model.pkl"))
-        print(f"Saved XGBoost/sklearn model to: {os.path.join(model_dir, 'model.pkl')}")
-    except Exception as e:
-        print(f"Failed to save model: {e}")
+        model_path = os.path.join(model_dir, "model.pkl")
+        joblib.dump(model, model_path)
+        module_logger.info(f"Saved model with joblib to: {model_path}")
 
 
 def load_spark_model(run_dir):
+    """Load a Spark PipelineModel from a run directory. Raises on failure."""
     model_path = os.path.join(run_dir, "model")
-
-    try:
-        model = PipelineModel.load(model_path)
-        print(f"Model loaded successfully from: {model_path}")
-        return model
-    except Exception as e:
-        print(f"Failed to load Spark model: {e}")
-        return None
+    model = PipelineModel.load(model_path)
+    module_logger.info(f"Model loaded successfully from: {model_path}")
+    return model
