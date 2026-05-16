@@ -1,9 +1,11 @@
+import itertools
 import os
+import random
+
 import pandas as pd
 from pyspark.ml.feature import VectorAssembler, StringIndexer
 from pyspark.ml import Pipeline
-from pyspark.ml.evaluation import MulticlassClassificationEvaluator
-from pyspark.sql import functions as F
+
 from ml_algorithms.threshold import find_best_threshold_spark
 
 
@@ -23,37 +25,25 @@ def build_feature_pipeline(categorical_cols, numerical_cols):
     return Pipeline(stages=stages), idx_cols
 
 
-def evaluate_spark_model(test_preds, label_col, idx_cols, numerical_cols,
-                         importances, run_dir, logger, beta=0.3):
-    """Threshold-tune, compute metrics, save artifacts. Returns best threshold."""
-    best_thr, best_fbeta, preds_with_prob = find_best_threshold_spark(test_preds, label_col, beta=beta)
-    logger.info(f"Optimization Complete. Best Thr: {best_thr} | F{beta}: {best_fbeta:.4f}")
+def sample_param_grid(param_space, n_trials, seed=42):
+    """Sample hyperparameter combinations without replacement, deterministically."""
+    grid = [dict(zip(param_space, combo)) for combo in itertools.product(*param_space.values())]
+    rng = random.Random(seed)
+    if n_trials >= len(grid):
+        rng.shuffle(grid)
+        return grid
+    return rng.sample(grid, n_trials)
 
-    final_preds = preds_with_prob.withColumn(
-        "prediction", F.when(F.col("prob_1") >= best_thr, 1.0).otherwise(0.0)
-    )
-    multi_evaluator = MulticlassClassificationEvaluator(labelCol=label_col, predictionCol="prediction")
 
-    accuracy = multi_evaluator.evaluate(final_preds, {multi_evaluator.metricName: "accuracy"})
-    f1 = multi_evaluator.evaluate(final_preds, {multi_evaluator.metricName: "f1"})
+def tune_threshold_and_save(val_preds, label_col, idx_cols, numerical_cols,
+                            importances, run_dir, logger, beta=0.3):
+    """Tune the decision threshold on VALIDATION predictions and save artifacts.
 
-    tp = final_preds.filter((F.col("prediction") == 1) & (F.col(label_col) == 1)).count()
-    fp = final_preds.filter((F.col("prediction") == 1) & (F.col(label_col) == 0)).count()
-    fn = final_preds.filter((F.col("prediction") == 0) & (F.col(label_col) == 1)).count()
-
-    precision_class_1 = tp / (tp + fp + 1e-9)
-    recall_class_1 = tp / (tp + fn + 1e-9)
-
-    final_metrics = {
-        "accuracy": accuracy,
-        "f1": f1,
-        "precision_class_1": precision_class_1,
-        "recall_class_1": recall_class_1,
-        "best_threshold": best_thr,
-        "best_fbeta_score": best_fbeta
-    }
-
-    logger.info(f"Final Metrics: Precision (1)={precision_class_1:.4f}, Recall (1)={recall_class_1:.4f}")
+    Test-set metrics are produced later by evaluation/evaluate.py with this
+    frozen threshold; nothing here may look at the test set.
+    """
+    best_thr, best_fbeta, _ = find_best_threshold_spark(val_preds, label_col, beta=beta)
+    logger.info(f"Threshold tuned on validation. Best Thr: {best_thr} | F{beta}: {best_fbeta:.4f}")
 
     if run_dir:
         os.makedirs(run_dir, exist_ok=True)
@@ -62,6 +52,8 @@ def evaluate_spark_model(test_preds, label_col, idx_cols, numerical_cols,
         feat_imp_df.sort_values(by="Importance", ascending=False).to_csv(
             os.path.join(run_dir, "feature_importances.csv"), index=False
         )
-        pd.DataFrame([final_metrics]).to_csv(os.path.join(run_dir, "metrics.csv"), index=False)
+        pd.DataFrame([{
+            "best_threshold": best_thr, "best_fbeta_score": best_fbeta, "beta": beta
+        }]).to_csv(os.path.join(run_dir, "threshold_tuning.csv"), index=False)
 
     return best_thr

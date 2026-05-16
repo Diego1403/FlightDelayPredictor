@@ -1,34 +1,44 @@
 import os
-import optuna
+
 import joblib
+import optuna
 from xgboost import XGBClassifier
-from sklearn.preprocessing import LabelEncoder
 from sklearn.metrics import average_precision_score
+
 from ml_algorithms._pandas_helpers import prepare_pandas_data, evaluate_and_save
 
 
-def _label_encode(pdf, valid_cats):
-    encoders = {}
-    for c in valid_cats:
-        le = LabelEncoder()
-        pdf[c] = le.fit_transform(pdf[c])
-        encoders[c] = le
-    return pdf, encoders
+def _encode_frames(train_pdf, val_pdf, test_pdf, valid_cats):
+    """Integer-encode categoricals with maps fitted on train only.
+
+    Categories unseen at train time encode to -1, so validation/test rows
+    can never inform the encoding.
+    """
+    maps = {
+        c: {v: i for i, v in enumerate(sorted(train_pdf[c].unique()))}
+        for c in valid_cats
+    }
+    encoded = []
+    for pdf in (train_pdf, val_pdf, test_pdf):
+        pdf = pdf.copy()
+        for c in valid_cats:
+            pdf[c] = pdf[c].map(maps[c]).fillna(-1).astype(int)
+        encoded.append(pdf)
+    return tuple(encoded), maps
 
 
-def train_xgboost(df, categorical_cols, numerical_cols, label_col, logger, run_dir=None, n_trials=20):
+def train_xgboost(train_df, val_df, test_df, categorical_cols, numerical_cols,
+                  label_col, logger, run_dir=None, n_trials=20):
     logger.info("=== Starting XGBoost Training (Precision Focused: F-Beta Tuning) ===")
 
-    splits, label_encoders = prepare_pandas_data(
-        df, categorical_cols, numerical_cols, label_col, logger, encode_fn=_label_encode
+    splits, category_maps = prepare_pandas_data(
+        train_df, val_df, test_df, categorical_cols, numerical_cols, label_col,
+        logger, encode_fn=_encode_frames
     )
-    X = splits["X"]
-    X_train, X_val = splits["X_train"], splits["X_val"]
-    y_train, y_val = splits["y_train"], splits["y_val"]
-    X_train_full, y_train_full = splits["X_train_full"], splits["y_train_full"]
-    X_test, y_test = splits["X_test"], splits["y_test"]
+    X_train, y_train = splits["X_train"], splits["y_train"]
+    X_val, y_val = splits["X_val"], splits["y_val"]
 
-    pos_count = sum(y_train)
+    pos_count = int(y_train.sum())
     neg_count = len(y_train) - pos_count
     pos_weight = neg_count / pos_count
     logger.info(f"Computed scale_pos_weight: {pos_weight:.4f}")
@@ -66,7 +76,9 @@ def train_xgboost(df, categorical_cols, numerical_cols, label_col, logger, run_d
         y_val_prob = model.predict_proba(X_val)[:, 1]
         return average_precision_score(y_val, y_val_prob)
 
-    study = optuna.create_study(direction="maximize")
+    study = optuna.create_study(
+        direction="maximize", sampler=optuna.samplers.TPESampler(seed=42)
+    )
     study.optimize(objective, n_trials=n_trials, show_progress_bar=False)
 
     best_params = study.best_params
@@ -77,6 +89,7 @@ def train_xgboost(df, categorical_cols, numerical_cols, label_col, logger, run_d
     if run_dir:
         study.trials_dataframe().to_csv(trial_csv_path, index=False)
 
+    # Final fit: train split only, early stopping on VALIDATION (never test)
     final_xgb = XGBClassifier(
         **best_params,
         random_state=42,
@@ -84,17 +97,17 @@ def train_xgboost(df, categorical_cols, numerical_cols, label_col, logger, run_d
         eval_metric="logloss"
     )
     final_xgb.fit(
-        X_train_full, y_train_full,
-        eval_set=[(X_test, y_test)],
+        X_train, y_train,
+        eval_set=[(X_val, y_val)],
         verbose=False
     )
 
-    if run_dir and label_encoders:
-        joblib.dump(label_encoders, os.path.join(run_dir, "label_encoders.pkl"))
+    if run_dir and category_maps:
+        joblib.dump(category_maps, os.path.join(run_dir, "category_maps.pkl"))
 
     importances = final_xgb.feature_importances_
     test_ret_df, best_thr = evaluate_and_save(
-        final_xgb, X, X_test, y_test, importances, run_dir, label_col, logger
+        final_xgb, splits, importances, run_dir, label_col, logger
     )
 
     return final_xgb, test_ret_df, best_thr

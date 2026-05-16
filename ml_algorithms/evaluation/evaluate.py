@@ -1,4 +1,5 @@
 import os
+import logging
 import matplotlib.pyplot as plt
 import seaborn as sns
 import pandas as pd
@@ -13,6 +14,8 @@ from sklearn.metrics import (
 from sklearn.calibration import calibration_curve
 from pyspark.sql.functions import col, udf
 from pyspark.sql.types import FloatType
+
+logger = logging.getLogger(__name__)
 
 sns.set(style="whitegrid", font_scale=1.0)
 PALETTE = sns.color_palette("muted")
@@ -36,11 +39,9 @@ def _calculate_and_log_artifacts(y_true, y_pred, y_prob, label_col, run_dir):
         "mcc": matthews_corrcoef(y_true, y_pred)
     }
 
-    print(f"\n===== EXTENDED MODEL METRICS =====")
-    print(f"{'Metric':<20} | {'Value':<10}")
-    print("-" * 33)
-    for k, v in metrics.items():
-        print(f"{k:<20} | {v:.4f}")
+    lines = [f"{'Metric':<20} | {'Value':<10}", "-" * 33]
+    lines += [f"{k:<20} | {v:.4f}" for k, v in metrics.items()]
+    logger.info("===== EXTENDED MODEL METRICS =====\n" + "\n".join(lines))
 
     metrics_path = os.path.join(run_dir, "metrics.csv")
     pd.DataFrame(list(metrics.items()), columns=["Metric", "Value"]).to_csv(metrics_path, index=False)
@@ -91,21 +92,20 @@ def _calculate_and_log_artifacts(y_true, y_pred, y_prob, label_col, run_dir):
     plt.savefig(plot_path)
     plt.close()
 
-    print(f"Results saved to: {run_dir}")
+    logger.info(f"Results saved to: {run_dir}")
 
     active_run = mlflow.active_run()
     if active_run:
-        print(f"Logging to active MLflow run: {active_run.info.run_id}")
+        logger.info(f"Logging to active MLflow run: {active_run.info.run_id}")
         _log_to_mlflow(metrics, metrics_path, plot_path)
     else:
         try:
             with mlflow.start_run():
                 _log_to_mlflow(metrics, metrics_path, plot_path)
         except Exception as e:
-            print(f"Could not log to MLflow: {e}")
+            logger.info(f"Could not log to MLflow: {e}")
 
-    print("\nClassification Report:\n")
-    print(classification_report(y_true, y_pred))
+    logger.info("Classification Report:\n" + classification_report(y_true, y_pred))
 
 
 def _log_to_mlflow(metrics, metrics_path, plot_path):
@@ -113,11 +113,11 @@ def _log_to_mlflow(metrics, metrics_path, plot_path):
         mlflow.log_metric(k, v)
     mlflow.log_artifact(metrics_path)
     mlflow.log_artifact(plot_path)
-    print("Metrics logged to MLflow.")
+    logger.info("Metrics logged to MLflow.")
 
 
 def test_model(test_df, label_col, pipeline_model, run_dir, threshold=0.5):
-    print("--- Evaluating PySpark Model ---")
+    logger.info("--- Evaluating PySpark Model ---")
 
     preds = pipeline_model.transform(test_df)
     extract_prob = udf(lambda v: float(v[1]), FloatType())
@@ -138,24 +138,20 @@ def test_model(test_df, label_col, pipeline_model, run_dir, threshold=0.5):
     )
 
 
-def test_model_pandas(test_df, categorical_cols, numerical_cols, label_col, model, run_dir, threshold=0.5):
-    print(f"--- Evaluating Pandas Model (Threshold: {threshold}) ---")
+def test_model_pandas(test_df, label_col, run_dir):
+    """Evaluate the pandas test frame using the probabilities and frozen-threshold
+    predictions already computed during training (``evaluate_and_save``).
 
-    X_test = test_df[categorical_cols + numerical_cols].copy()
-    y_test = test_df[label_col].values
-
-    if hasattr(model, "predict_proba"):
-        y_prob = model.predict_proba(X_test)[:, 1]
-        y_pred = (y_prob >= threshold).astype(int)
-    else:
-        print("Model lacks predict_proba; using default predict() (Threshold ignored).")
-        y_pred = model.predict(X_test)
-        y_prob = y_pred
+    The trainer scored the test set exactly once with the validation-tuned
+    threshold; re-inferring here would waste a full pass and risk a column
+    mismatch if any configured feature was dropped as missing.
+    """
+    logger.info("--- Evaluating Pandas Model (frozen threshold from training) ---")
 
     _calculate_and_log_artifacts(
-        y_true=y_test,
-        y_pred=y_pred,
-        y_prob=y_prob,
+        y_true=test_df[label_col].values,
+        y_pred=test_df["prediction"].values,
+        y_prob=test_df["probability"].values,
         label_col=label_col,
         run_dir=run_dir
     )
