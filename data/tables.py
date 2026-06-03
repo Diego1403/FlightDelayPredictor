@@ -1,5 +1,6 @@
 import logging
 import os
+import zipfile
 
 logger = logging.getLogger(__name__)
 
@@ -29,3 +30,24 @@ def read_table(spark, path, fmt):
     if fmt == "csv":
         reader = reader.option("header", "true").option("inferSchema", "true")
     return reader.load(path)
+
+
+def extract_raw_zips(raw_dir):
+    """Extract the two raw archives into raw_dir if their CSVs are not present.
+
+    LookUpTable.zip -> LookUpTable/L_CITY_MARKET_ID.csv (and siblings)
+    simplemaps_uscities_basicv1.90.zip -> uscities.csv
+    """
+    lut_csv = os.path.join(raw_dir, "LookUpTable", "L_CITY_MARKET_ID.csv")
+    lut_zip = os.path.join(raw_dir, "LookUpTable.zip")
+    if not os.path.exists(lut_csv) and os.path.exists(lut_zip):
+        logger.info(f"Extracting {lut_zip}")
+        with zipfile.ZipFile(lut_zip) as z:
+            z.extractall(raw_dir)
+
+    cities_csv = os.path.join(raw_dir, "uscities.csv")
+    cities_zip = os.path.join(raw_dir, "simplemaps_uscities_basicv1.90.zip")
+    if not os.path.exists(cities_csv) and os.path.exists(cities_zip):
+        logger.info(f"Extracting uscities.csv from {cities_zip}")
+        with zipfile.ZipFile(cities_zip) as z:
+            z.extract("uscities.csv", raw_dir)
