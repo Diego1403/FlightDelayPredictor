@@ -55,3 +55,11 @@ def test_get_model_dataframe_logs_dropped_rows(spark, caplog):
         result = get_model_dataframe(df)
     assert result.count() == 1
     assert any("Dropped 1" in record.message for record in caplog.records)
+
+
+def test_get_model_dataframe_retains_year(spark):
+    pdf = pd.DataFrame([_model_row()])
+    df = spark.createDataFrame(pdf)
+    result = get_model_dataframe(df)
+    assert "Year" in result.columns      # needed by temporal_split
+    assert "YEAR MFR" not in result.columns  # aircraft raw col still dropped
