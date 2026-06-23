@@ -5,6 +5,8 @@ import pytest
 
 from data.tables import medallion_path, table_exists, read_table, write_table
 from data.tables import extract_raw_zips
+from data.tables import PipelineConfig, build_or_load_gold
+import data.tables as tables_mod
 
 
 def test_medallion_path():
@@ -52,3 +54,47 @@ def test_extract_raw_zips_noop_when_present(tmp_path):
     open(os.path.join(str(raw), "uscities.csv"), "w").close()
     # No zips present; must not raise because targets already exist
     extract_raw_zips(str(raw))
+
+
+def _cfg(tmp_path, fmt="parquet", rebuild=False):
+    return PipelineConfig(
+        raw_dir=os.path.join(str(tmp_path), "Raw"),
+        tables_dir=str(tmp_path),
+        table_format=fmt,
+        rebuild=rebuild,
+        tail_numbers_path="unused.csv",
+        max_airports=64,
+        max_tail_numbers=500,
+    )
+
+
+def test_build_or_load_gold_uses_shortcut_when_gold_exists(spark, tmp_path, monkeypatch):
+    cfg = _cfg(tmp_path)
+    gold_path = medallion_path(cfg.tables_dir, "gold", "model_ready")
+    write_table(spark.createDataFrame([(1,)], ["DepDel15"]), gold_path, cfg.table_format)
+
+    def _boom(*a, **k):
+        raise AssertionError("bronze must not run when gold exists")
+
+    monkeypatch.setattr(tables_mod, "load_bronze_flight", _boom)
+    out = build_or_load_gold(spark, cfg)
+    assert out.collect()[0]["DepDel15"] == 1
+
+
+def test_build_or_load_gold_builds_when_absent(spark, tmp_path, monkeypatch):
+    cfg = _cfg(tmp_path)
+    os.makedirs(cfg.raw_dir, exist_ok=True)
+
+    monkeypatch.setattr(tables_mod, "extract_raw_zips", lambda raw_dir: None)
+    monkeypatch.setattr(tables_mod, "load_bronze_flight", lambda s, r, **k: spark.createDataFrame([(1,)], ["x"]))
+    monkeypatch.setattr(tables_mod, "load_bronze_weather", lambda s, r: spark.createDataFrame([(1,)], ["x"]))
+    monkeypatch.setattr(tables_mod, "load_bronze_city_market_lut", lambda s, r: spark.createDataFrame([(1,)], ["x"]))
+    monkeypatch.setattr(tables_mod, "load_bronze_uscities", lambda s, r: spark.createDataFrame([(1,)], ["x"]))
+    monkeypatch.setattr(tables_mod, "bronze_to_silver_flight", lambda d: d)
+    monkeypatch.setattr(tables_mod, "silver_join_weather", lambda f, w, u, l: spark.createDataFrame([(7,)], ["DepDel15"]))
+    monkeypatch.setattr(tables_mod, "silver_to_gold", lambda s, sp, t, a, n: spark.createDataFrame([(9,)], ["DepDel15"]))
+
+    out = build_or_load_gold(spark, cfg)
+    assert out.collect()[0]["DepDel15"] == 9
+    assert table_exists(medallion_path(cfg.tables_dir, "gold", "model_ready"), cfg.table_format)
+    assert table_exists(medallion_path(cfg.tables_dir, "silver", "flight_weather"), cfg.table_format)
