@@ -18,9 +18,3 @@ def create_spark(cores=4, memory="4g"):
         .getOrCreate()
     )
     return spark
-
-
-def load_df(spark, path):
-    df = spark.read.option("header", "true").option("inferSchema", "true").csv(path)
-    logger.info(f"CSV loaded successfully. Total rows: {df.count()}")
-    return df
