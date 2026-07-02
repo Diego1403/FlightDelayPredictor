@@ -98,3 +98,6 @@ def test_build_or_load_gold_builds_when_absent(spark, tmp_path, monkeypatch):
     assert out.collect()[0]["DepDel15"] == 9
     assert table_exists(medallion_path(cfg.tables_dir, "gold", "model_ready"), cfg.table_format)
     assert table_exists(medallion_path(cfg.tables_dir, "silver", "flight_weather"), cfg.table_format)
+    # all four bronze layers are persisted too
+    for bronze_name in ["flight", "weather", "city_market_lut", "uscities"]:
+        assert table_exists(medallion_path(cfg.tables_dir, "bronze", bronze_name), cfg.table_format)

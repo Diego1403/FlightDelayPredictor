@@ -19,7 +19,11 @@ def medallion_path(tables_dir, layer, name):
 
 
 def table_exists(path, fmt):
-    """True if a Spark-written table directory with a _SUCCESS marker exists."""
+    """True if a Spark-written table directory with a _SUCCESS marker exists.
+
+    `fmt` is accepted for call-site symmetry with read/write; the _SUCCESS
+    marker Spark writes on successful save is format-independent (csv & parquet).
+    """
     return os.path.isdir(path) and os.path.exists(os.path.join(path, "_SUCCESS"))
 
 
