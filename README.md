@@ -65,22 +65,65 @@ probability distribution, calibration curve, KS statistic) at
 
 ## Data
 
-Place the following files in `datasets/` (gitignored):
+The pipeline builds a **bronze → silver → gold** medallion from raw sources in
+`datasets/Raw/`. Each layer is persisted under `datasets/{bronze,silver,gold}/`.
+`main.py` loads the gold table directly when it already exists and only rebuilds from
+bronze when gold is missing (or `--rebuild` is passed).
 
-- `FlightData_Silver.csv` — US domestic flights with weather features, derived from
-  the [BTS On-Time Performance data](https://www.transtats.bts.gov/DL_SelectFields.aspx?gnoyr_VQ=FGJ)
-  enriched with daily weather.
-- `Tailnumber_lookup.csv` — [FAA Releasable Aircraft Registry](https://www.faa.gov/licenses_certificates/aircraft_certification/aircraft_registry/releasable_aircraft_download)
-  for aircraft metadata (age, engine, model).
+### Required raw inputs (`datasets/Raw/`)
+
+| File | Required columns |
+|------|------------------|
+| `2021.csv` … `2025.csv` (BTS On-Time) | `Year, Quarter, Month, DayofMonth, DayOfWeek, FlightDate, DOT_ID_Reporting_Airline, Tail_Number, Flight_Number_Reporting_Airline, OriginAirportID, OriginCityMarketID, DestAirportID, DestCityMarketID, CRSDepTime, DepDelayMinutes, DepDel15, DepartureDelayGroups, DepTimeBlk, CRSArrTime, ArrDelayMinutes, ArrDel15, ArrivalDelayGroups, ArrTimeBlk, Cancelled, CancellationCode, CRSElapsedTime, ActualElapsedTime, Distance, DistanceGroup, CarrierDelay, WeatherDelay, NASDelay, SecurityDelay, LateAircraftDelay` |
+| `weater_data.csv` | `st_abb, st_code, county_name, fips, date` (int `yyyyMMdd`)`, stability, tavg, ppt` |
+| `LookUpTable.zip` → `LookUpTable/L_CITY_MARKET_ID.csv` | `Code, Description` |
+| `simplemaps_uscities_basicv1.90.zip` → `uscities.csv` | `city, county_fips` |
+| `Tailnumber_lookup.csv` (FAA registry) | `N-NUMBER, YEAR MFR, MFR MDL CODE, ENG MFR MDL, TYPE ENGINE` |
+
+The two `.zip` inputs are auto-extracted into `datasets/Raw/` on first run. Sources:
+[BTS On-Time Performance](https://www.transtats.bts.gov/DL_SelectFields.aspx?gnoyr_VQ=FGJ)
+and the [FAA Releasable Aircraft Registry](https://www.faa.gov/licenses_certificates/aircraft_certification/aircraft_registry/releasable_aircraft_download).
+
+### Medallion layers
+
+- **Bronze** — raw flights (2021–2025 unioned under a fixed schema), weather, the
+  city-market lookup (with `City`/`State` parsed out), and US cities.
+- **Silver** — cleaned flights (typed, cancelled flights removed, absent delay
+  components zero-filled) joined with weather/city data, plus `ppt_label`,
+  `tavg_label`, `FrioExtremo`, and `IsUSHoliday`.
+- **Gold** — the model-ready table: silver + aircraft enrichment (from the FAA
+  registry) + top-airport/tail filtering + `Prior_Block_Avg_Delay` + `Aircraft_Age`.
+  This is what the models train on.
+
+### Table format
+
+`--table-format` chooses `parquet` (default) or `csv`. The project's runs use CSV
+(`--table-format csv`, as in `run_batch.sbatch`).
+
+### Study population (configurable)
+
+Gold is filtered to a focused population: the **top `--max-airports`** origin/destination
+airports (default 64) and **top `--max-tail-numbers`** tail numbers (default 500). These
+caps are applied while building gold — changing them requires `--rebuild` because the
+`Prior_Block_Avg_Delay` lag feature is computed on the filtered population.
+
+### Feature selection
+
+The gold feature set was chosen from an offline study (archived in
+`FeatureSelection.zip`): a `UnivariateFeatureSelector` (ANOVA/χ²) over one-hot-encoded
+candidates plus a RandomForest importance ranking on a 10% sample of silver. The most
+predictive temporal, route, weather, and aircraft attributes were retained; low-signal
+raw BTS columns (e.g. arrival-side and cancellation fields) were dropped in the
+silver-cleaning step. The study itself is not part of the runtime pipeline.
 
 ### Data dictionary (non-obvious columns)
 
 | Column | Meaning |
 |--------|---------|
 | `DepDel15` | Label: 1 if departure delayed ≥ 15 min |
-| `ppt`, `ppt_label` | Daily precipitation (mm) and its categorical bucket |
-| `tavg`, `tavg_label` | Daily average temperature (°C) and its categorical bucket |
-| `FrioExtremo` | Extreme-cold indicator ("extreme cold" in Spanish) |
+| `ppt`, `ppt_label` | Daily precipitation and its 5-unit bucket |
+| `tavg`, `tavg_label` | Daily average temperature and its 5-unit bucket |
+| `FrioExtremo` | Extreme-cold indicator (`tavg < -5`) |
 | `IsUSHoliday` | US federal holiday indicator |
 | `Prior_Block_Avg_Delay` | Avg delay at the origin airport in the *previous* departure time block (lag feature) |
 | `Aircraft_Age` | Flight year minus aircraft manufacture year (FAA registry) |
@@ -94,7 +137,11 @@ Place the following files in `datasets/` (gitignored):
 ├── requirements.txt
 ├── run_batch.sbatch                 # SLURM batch script (HPC cluster)
 ├── data/
-│   ├── loader.py                    # Spark session & CSV loading
+│   ├── loader.py                    # Spark session
+│   ├── tables.py                    # Medallion IO + build_or_load_gold orchestrator
+│   ├── bronze.py                    # Raw -> bronze ingestion
+│   ├── silver.py                    # Cleaning + weather/city join + labels
+│   ├── gold.py                      # Silver -> model-ready gold
 │   ├── enrichment.py                # Aircraft tail number join
 │   ├── filtering.py                 # Top airports & tail numbers filter
 │   ├── features.py                  # Time-block lag features & column definitions
@@ -123,15 +170,18 @@ pip install -r requirements.txt
 ## Usage
 
 ```bash
-# Train a single algorithm
-python main.py --algorithm catboost --trials 20
+# Train a single algorithm (builds the medallion on first run)
+python main.py --algorithm catboost --trials 20 --table-format csv
 
 # Train all algorithms
-python main.py --algorithm all --trials 10
+python main.py --algorithm all --trials 10 --table-format csv
 
-# Custom dataset path and Spark resources (e.g., on an HPC node)
-python main.py --algorithm xgboost --dataset path/to/data.csv \
-    --spark-cores 16 --spark-memory 40g
+# Rebuild gold with a different study population
+python main.py --algorithm all --rebuild --max-airports 100 --max-tail-numbers 800 \
+    --table-format csv
+
+# On an HPC node with more resources
+python main.py --algorithm xgboost --spark-cores 16 --spark-memory 40g --table-format csv
 ```
 
 Run the test suite with:
