@@ -79,7 +79,7 @@ def get_model_dataframe(df, label_col="DepDel15"):
                        .withColumn("ENG_MFR_MDL", col("ENG MFR MDL").cast("string")) \
                        .withColumn("TYPE ENGINE", col("TYPE ENGINE").cast("string"))
 
-    df_model = df_model.drop("YEAR MFR", "Year")
+    df_model = df_model.drop("YEAR MFR")
 
     return df_model
 
