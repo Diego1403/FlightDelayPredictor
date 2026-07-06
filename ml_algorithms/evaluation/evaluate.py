@@ -22,7 +22,7 @@ PALETTE = sns.color_palette("muted")
 
 
 def _calculate_and_log_artifacts(y_true, y_pred, y_prob, label_col, run_dir):
-    tn, fp, fn, tp = confusion_matrix(y_true, y_pred).ravel()
+    tn, fp, fn, tp = confusion_matrix(y_true, y_pred, labels=[0, 1]).ravel()
     specificity = tn / (tn + fp) if (tn + fp) > 0 else 0
 
     metrics = {
@@ -33,7 +33,7 @@ def _calculate_and_log_artifacts(y_true, y_pred, y_prob, label_col, run_dir):
         "auc_roc": roc_auc_score(y_true, y_prob),
         "auc_pr": average_precision_score(y_true, y_prob),
         "specificity": specificity,
-        "log_loss": log_loss(y_true, y_prob),
+        "log_loss": log_loss(y_true, y_prob, labels=[0, 1]),
         "balanced_acc": balanced_accuracy_score(y_true, y_pred),
         "kappa": cohen_kappa_score(y_true, y_pred),
         "mcc": matthews_corrcoef(y_true, y_pred)
@@ -49,7 +49,7 @@ def _calculate_and_log_artifacts(y_true, y_pred, y_prob, label_col, run_dir):
     fig, axes = plt.subplots(2, 3, figsize=(18, 10))
     fig.suptitle(f"Model Evaluation: {label_col}", fontsize=16)
 
-    sns.heatmap(confusion_matrix(y_true, y_pred), annot=True, fmt="d", cmap="Blues", ax=axes[0, 0])
+    sns.heatmap(confusion_matrix(y_true, y_pred, labels=[0, 1]), annot=True, fmt="d", cmap="Blues", ax=axes[0, 0])
     axes[0, 0].set_title(f"Confusion Matrix (MCC={metrics['mcc']:.3f})")
     axes[0, 0].set_xlabel("Predicted")
     axes[0, 0].set_ylabel("Actual")

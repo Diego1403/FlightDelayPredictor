@@ -2,9 +2,8 @@
 
 [![CI](https://github.com/Diego1403/FlightDelayPredictor/actions/workflows/ci.yml/badge.svg)](https://github.com/Diego1403/FlightDelayPredictor/actions/workflows/ci.yml)
 
-Bachelor's Thesis (TFG) project that predicts US domestic flight departure delays
-(≥ 15 minutes, `DepDel15`) using PySpark and four gradient-boosting / ensemble models,
-optimized for **precision** — a delay warning is only useful if it is usually right.
+Bachelor's Thesis  that predicts US domestic flight departure delays
+(≥ 15 minutes) using PySpark and four machine learning models optimized for **precision**.
 
 ## Overview
 
@@ -36,32 +35,10 @@ Design choices a reviewer should know about:
   over binned probabilities (`ml_algorithms/threshold.py`).
 - **Class imbalance** is handled with `auto_class_weights` (CatBoost),
   `scale_pos_weight` (XGBoost), and PR-AUC as the tuning metric everywhere.
-- **Population filters** (top-64 airports, top-500 tail numbers) are applied to
+- **Population filters**  are applied to
   the full dataset before splitting; they define the study population rather than
   using label information.
-- **Why Spark *and* pandas?** Spark handles what doesn't fit comfortably in
-  memory: loading the raw CSVs, the aircraft-registry join, and windowed lag
-  features over millions of rows. After filtering, the modeling table is small
-  enough for pandas, which CatBoost/XGBoost consume directly; GBT/RF stay in
-  Spark ML end to end.
 
-## Results
-
-> Results are being regenerated after a methodology revision (temporal split +
-> validation-tuned thresholds). Each training run writes its metrics to
-> `runs/<Model>_<timestamp>/metrics.csv`; the table below is populated from the
-> latest full run of `python main.py --algorithm all --trials 20`.
-
-| Model | Precision (delayed) | Recall (delayed) | AUC-PR | AUC-ROC |
-|-------|--------------------:|-----------------:|-------:|--------:|
-| CatBoost | – | – | – | – |
-| XGBoost | – | – | – | – |
-| GBT (Spark) | – | – | – | – |
-| Random Forest (Spark) | – | – | – | – |
-
-Each run also produces a 6-panel diagnostic plot (confusion matrix, ROC, PR curve,
-probability distribution, calibration curve, KS statistic) at
-`runs/<Model>_<timestamp>/evaluation.png`.
 
 ## Data
 
@@ -81,8 +58,9 @@ bronze when gold is missing (or `--rebuild` is passed).
 | `Tailnumber_lookup.csv` (FAA registry) | `N-NUMBER, YEAR MFR, MFR MDL CODE, ENG MFR MDL, TYPE ENGINE` |
 
 The two `.zip` inputs are auto-extracted into `datasets/Raw/` on first run. Sources:
-[BTS On-Time Performance](https://www.transtats.bts.gov/DL_SelectFields.aspx?gnoyr_VQ=FGJ)
-and the [FAA Releasable Aircraft Registry](https://www.faa.gov/licenses_certificates/aircraft_certification/aircraft_registry/releasable_aircraft_download).
+[BTS On-Time Performance](https://www.transtats.bts.gov/DL_SelectFields.aspx?gnoyr_VQ=FGJ),
+the [FAA Releasable Aircraft Registry](https://www.faa.gov/licenses_certificates/aircraft_certification/aircraft_registry/releasable_aircraft_download),
+and daily county weather from the [Ag Data weather dashboard](https://asmith-agdata.shinyapps.io/).
 
 ### Medallion layers
 
@@ -94,6 +72,35 @@ and the [FAA Releasable Aircraft Registry](https://www.faa.gov/licenses_certific
 - **Gold** — the model-ready table: silver + aircraft enrichment (from the FAA
   registry) + top-airport/tail filtering + `Prior_Block_Avg_Delay` + `Aircraft_Age`.
   This is what the models train on.
+
+### Cleaning & join pipeline
+
+The filters, transformations, and joins applied, in order:
+
+| # | Type | What was done |
+|---|------|---------------|
+| 1 | transform | Union the yearly flight CSVs (2021–2025) under a fixed schema; parse `FlightDate` to a date |
+| 2 | filter | Keep rows where `CRSDepTime` is not null |
+| 3 | transform | Cast 21 numeric flight columns to int |
+| 4 | transform | Zero-fill `CarrierDelay`, `WeatherDelay`, `NASDelay`, `SecurityDelay`, `LateAircraftDelay` when `DepDelayMinutes = 0` |
+| 5 | filter | Remove cancelled flights (`Cancelled ≠ 1`) |
+| 6 | transform | Drop arrival-side and cancellation columns (`ArrDelayMinutes`, `ArrDel15`, `ArrivalDelayGroups`, `CancellationCode`, `Cancelled`) |
+| 7 | filter | Drop rows with nulls |
+| 8 | join | Weather ⋈ uscities on `fips = county_fips` (inner) — maps county weather to cities |
+| 9 | join | Weather ⋈ city-market lookup on city name (inner); lookup has `City`/`State` regex-extracted and rows with empty `State` removed |
+| 10 | transform | Deduplicate weather to one row per (`Code`, date) |
+| 11 | join | Flights ⋈ weather on `OriginCityMarketID = Code` and `FlightDate =` weather date (inner) |
+| 12 | transform | Round `tavg`/`ppt` to int; convert `FlightDate` to `yyyyMMdd` int |
+| 13 | filter | Drop rows with nulls |
+| 14 | transform | Add `ppt_label` / `tavg_label` (5-unit buckets), `FrioExtremo` (`tavg < −5`), `IsUSHoliday` |
+| 15 | join | Flights ⋈ FAA registry on `Tail_Number = 'N' + trim(N-NUMBER)` (left) — adds `YEAR MFR`, `MFR MDL CODE`, `ENG MFR MDL`, `TYPE ENGINE` |
+| 16 | filter | Keep only the top 64 origin **and** destination airports by flight count |
+| 17 | filter | Keep only the top 500 tail numbers by flight count |
+| 18 | transform | Add `Prior_Block_Avg_Delay`: average delay per (day, origin airport, departure time block), lagged one block, joined back |
+| 19 | filter | Select the model columns and drop rows with nulls (mostly failed FAA registry joins) |
+| 20 | transform | Add `Aircraft_Age = Year − YEAR MFR`; cast aircraft code columns to string |
+
+The result is the model-ready table that feeds the chronological train/validation/test split.
 
 ### Table format
 
@@ -107,14 +114,6 @@ airports (default 64) and **top `--max-tail-numbers`** tail numbers (default 500
 caps are applied while building gold — changing them requires `--rebuild` because the
 `Prior_Block_Avg_Delay` lag feature is computed on the filtered population.
 
-### Feature selection
-
-The gold feature set was chosen from an offline study (archived in
-`FeatureSelection.zip`): a `UnivariateFeatureSelector` (ANOVA/χ²) over one-hot-encoded
-candidates plus a RandomForest importance ranking on a 10% sample of silver. The most
-predictive temporal, route, weather, and aircraft attributes were retained; low-signal
-raw BTS columns (e.g. arrival-side and cancellation fields) were dropped in the
-silver-cleaning step. The study itself is not part of the runtime pipeline.
 
 ### Data dictionary (non-obvious columns)
 

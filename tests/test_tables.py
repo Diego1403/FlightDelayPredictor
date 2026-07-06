@@ -30,6 +30,15 @@ def test_table_exists_false_for_missing(tmp_path):
     assert not table_exists(os.path.join(str(tmp_path), "nope"), "parquet")
 
 
+@pytest.mark.parametrize("written,queried", [("csv", "parquet"), ("parquet", "csv")])
+def test_table_exists_false_for_other_format(spark, tmp_path, written, queried):
+    df = spark.createDataFrame([(1, "a")], ["n", "c"])
+    path = os.path.join(str(tmp_path), "t")
+    write_table(df, path, written)
+    assert table_exists(path, written)
+    assert not table_exists(path, queried)
+
+
 def test_extract_raw_zips_extracts_when_missing(tmp_path):
     raw = tmp_path
     # Build a LookUpTable.zip containing LookUpTable/L_CITY_MARKET_ID.csv

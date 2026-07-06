@@ -23,6 +23,8 @@ build/
 
 # Project-specific
 datasets/
+.jvm/
+mlflow.db
 good_runs/
 runs/
 catboost_info/

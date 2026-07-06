@@ -1,10 +1,16 @@
 import logging
+import os
+import sys
+
 from pyspark.sql import SparkSession
 
 logger = logging.getLogger(__name__)
 
 
 def create_spark(cores=4, memory="4g"):
+
+    os.environ.setdefault("PYSPARK_PYTHON", sys.executable)
+    os.environ.setdefault("PYSPARK_DRIVER_PYTHON", sys.executable)
     spark = (
         SparkSession.builder
         .appName("FlightDelayPrediction")

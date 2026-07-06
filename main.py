@@ -42,6 +42,9 @@ def parse_args():
                         help="Number of local Spark cores (default: 4)")
     parser.add_argument("--spark-memory", default="4g",
                         help="Spark driver/executor memory (default: 4g)")
+    parser.add_argument("--sample-fraction", type=float, default=None,
+                        help="Randomly sample this fraction of the gold table before "
+                             "splitting (smoke tests only, e.g. 0.001)")
     return parser.parse_args()
 
 
@@ -62,7 +65,11 @@ def main():
     )
 
     # Bronze -> Silver -> Gold (or load gold directly if it already exists)
-    gold_df = build_or_load_gold(spark, cfg).cache()
+    gold_df = build_or_load_gold(spark, cfg)
+    if args.sample_fraction:
+        logger.warning(f"Sampling {args.sample_fraction} of gold rows (smoke test).")
+        gold_df = gold_df.sample(fraction=args.sample_fraction, seed=42)
+    gold_df = gold_df.cache()
     logger.info(f"Gold rows: {gold_df.count()}")
 
     # Chronological split: train on the past, test on the future
