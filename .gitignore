@@ -1,6 +1,6 @@
 # Virtual environment
 .venv/
-
+.jvm/
 # Python
 __pycache__/
 *.pyc
@@ -31,3 +31,4 @@ mlruns/
 FlightDataParquete/
 FlightData_WithTialParquete/
 *.out
+mlflow.db
